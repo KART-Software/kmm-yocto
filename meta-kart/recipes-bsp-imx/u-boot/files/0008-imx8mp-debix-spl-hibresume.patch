@@ -1,0 +1,206 @@
+From: kmm-yocto <kmm-yocto@local>
+Subject: [PATCH] imx8mp-debix: SPL direct hibernation resume (hibresume)
+
+spl_hibresume.c: read the swsusp(nocompress) image span from the resume
+partition into DDR staging, validate, load the EL2 trampoline and retarget
+the BL33 shim to it (falls back to the normal falcon boot on any failure).
+Applies on top of 0002-imx8mp-debix-falcon-mode.
+---
+--- a/board/freescale/imx8mp_evk/Makefile
++++ b/board/freescale/imx8mp_evk/Makefile
+@@ -8,6 +8,7 @@
+ 
+ ifdef CONFIG_SPL_BUILD
+ obj-y += spl.o
++obj-y += spl_hibresume.o
+ ifdef CONFIG_IMX8M_LPDDR4_FREQ0_3200MTS
+ obj-y += lpddr4_timing_ndm.o
+ else
+--- a/board/freescale/imx8mp_evk/spl.c
++++ b/board/freescale/imx8mp_evk/spl.c
+@@ -207,6 +207,8 @@
+ #define FALCON_SHIM_ADDR	0x40200000UL	/* ATF PLAT_NS_IMAGE_OFFSET */
+ #define FALCON_KERNEL_ADDR	0x40400000UL	/* falcon.its の load/entry と一致必須 */
+ 
++int spl_hibresume_try(ulong *entry, ulong *arg);
++
+ /*
+  * FIT メタデータの置き場を固定する。weak 実装は malloc → 失敗時
+  * spl_get_load_buffer(0) = CONFIG_SYS_LOAD_ADDR (0x40400000) に落ちるが、
+@@ -286,10 +288,13 @@
+ 	flush_dcache_range((ulong)fdt,
+ 			   (ulong)fdt + fdt_totalsize(fdt) + 64);
+ 
+-	emit_bl33_shim(FALCON_SHIM_ADDR, (ulong)fdt,
+-			    FALCON_KERNEL_ADDR);
++	{
++		ulong entry = FALCON_KERNEL_ADDR, arg = (ulong)fdt;
+ 
+-	printf("Falcon: shim@%lx fdt@%p kernel@%lx\n",
+-	       FALCON_SHIM_ADDR, fdt, FALCON_KERNEL_ADDR);
++		/* SPL 直接復帰: resume 領域に hibernation 像があれば飛び先をトランポリンへ (spl_hibresume.c) */
++		spl_hibresume_try(&entry, &arg);
++		emit_bl33_shim(FALCON_SHIM_ADDR, arg, entry);
++		printf("Falcon: shim@%lx x0=%lx entry@%lx\n", FALCON_SHIM_ADDR, arg, entry);
++	}
+ }
+ #endif /* CONFIG_SPL_OS_BOOT */
+--- /dev/null
++++ b/board/freescale/imx8mp_evk/spl_hibresume.c
+@@ -0,0 +1,156 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * spl_hibresume.c — SPL 直接復帰 (snapshot boot): swsusp(nocompress) の hibernation 像が
++ * resume パーティションにあれば、像の連続区間を DDR の staging へ読み、トランポリン
++ * (hibresume.bin、EL2 で像を本来の PFN へ散布し GIC を整えてカーネルの cpu_resume へ飛ぶ)
++ * を読み、BL33 シムの飛び先をトランポリンに差し替える。resume カーネルを経由しない。
++ * 失敗はすべて「通常 falcon 起動」へフォールバック (デッドマン boot_os はそのまま効く)。
++ *
++ * 像形式 (kernel/power/swap.c, 6.6): page0 末尾 image(P-32)=map0 の swap ページ番号 /
++ * flags(P-24) bit1=SF_NOCOMPRESS_MODE / sig(P-10)="S1SUSPEND"。map ページ=511 entry+next。
++ * entries[0]=swsusp_info (pages@424, image_pages@416)。スワップは rotational=1 で連続割当。
++ */
++#include <common.h>
++#include <asm/io.h>
++#include <blk.h>
++#include <cpu_func.h>
++#include <mmc.h>
++#include <part.h>
++#include <spl.h>
++
++#define HR_PART		6		/* resume=/dev/mmcblk2p6 */
++#define HR_SHIM_LBA_OFF	0x200000UL	/* パーティション先頭 +1GB にトランポリン */
++#define HR_SHIM_ADDR	0x50000000UL
++#define HR_SHIM_SECT	16
++#define HR_PARAM_ADDR	0x50010000UL
++#define HR_STAGING	0x60000000UL
++#define HR_STAGING_MAX	0x20000000UL	/* 512MB */
++#define HR_MAGIC	0x4d53524850415241UL	/* "ARAPHRSM" (トランポリン main.c と一致) */
++#define P		4096UL
++#define ZERO_FLAG	(1UL << 63)
++
++struct hr_params { u64 magic, staging, loaded, verbose, uboot_lo, uboot_hi; };
++
++static u64 hr_pg(u64 n) { return HR_STAGING + n * P; }
++
++struct hr_cur { u64 *mp; int i; u64 lim; };
++static u64 hr_next(struct hr_cur *c)
++{
++	if (c->i == 511) {
++		u64 nx = c->mp[511];
++
++		if (!nx || nx >= c->lim)
++			return 0;
++		c->mp = (u64 *)hr_pg(nx);
++		c->i = 0;
++	}
++	return c->mp[c->i++];
++}
++
++static int hr_overlaps(u64 pa, u64 lo, u64 hi) { return pa + P > lo && pa < hi; }
++
++int spl_hibresume_try(ulong *entry, ulong *arg)
++{
++	struct disk_partition info;
++	struct blk_desc *desc;
++	struct mmc *mmc;
++	struct hr_params *pr;
++	struct hr_cur c;
++	u64 image, pages, image_pages, span, nmeta, e_info, e, nconf = 0, npfn = 0;
++	const u8 *hdr, *sinfo;
++	ulong t0;
++
++	mmc = find_mmc_device(1);	/* SPL の DM では eMMC = dev 1 (mmc_env.c) */
++	if (!mmc)
++		return 0;
++	desc = mmc_get_blk_desc(mmc);
++	if (!desc || part_get_info(desc, HR_PART, &info))
++		return 0;
++	if (blk_dread(desc, info.start, 8, (void *)HR_STAGING) != 8)
++		return 0;
++	hdr = (const u8 *)HR_STAGING;
++	if (memcmp(hdr + P - 10, "S1SUSPEND", 9))
++		return 0;			/* 像なし = 通常起動 (無言) */
++	if (!(*(const u32 *)(hdr + P - 24) & 2)) {
++		puts("hibresume: image compressed -> normal boot\n");
++		return 0;
++	}
++	image = *(const u64 *)(hdr + P - 32);
++	if (!image || image >= HR_STAGING_MAX / P)
++		return 0;
++	/* map0 と swsusp_info だけ先に読み、像の総ページ数から連続区間長を決める */
++	if (blk_dread(desc, info.start + image * 8, 8, (void *)hr_pg(image)) != 8)
++		return 0;
++	e_info = *(u64 *)hr_pg(image);
++	if (!e_info || e_info >= HR_STAGING_MAX / P ||
++	    blk_dread(desc, info.start + e_info * 8, 8, (void *)hr_pg(e_info)) != 8)
++		return 0;
++	sinfo = (const u8 *)hr_pg(e_info);
++	image_pages = *(const u64 *)(sinfo + 416);
++	pages = *(const u64 *)(sinfo + 424);
++	nmeta = pages - image_pages - 1;
++	if (!pages || nmeta == 0 || nmeta > 256 || image_pages > pages)
++		return 0;
++	/* 連続割当前提: [0, map0 + pages + map ページ数 + 余裕) を一気読み。外れた entry は後で検出 */
++	span = image + pages + pages / 511 + 2 + 1024;
++	if (span * P > HR_STAGING_MAX) {
++		printf("hibresume: image too large (%lu pages) -> normal boot\n", (ulong)pages);
++		return 0;
++	}
++	t0 = get_timer(0);
++	if (blk_dread(desc, info.start, span * 8, (void *)HR_STAGING) != span * 8) {
++		puts("hibresume: image read failed -> normal boot\n");
++		return 0;
++	}
++	printf("hibresume: read %lu MB in %lu ms\n", (ulong)(span * P >> 20), get_timer(t0));
++	/* map 連鎖を辿り、meta (PFN リスト) の全 entry が区間内か + PFN が staging/シム領域と衝突しないか */
++	c.mp = (u64 *)hr_pg(image); c.i = 0; c.lim = span;
++	if (hr_next(&c) != e_info)
++		return 0;
++	for (u64 k = 0; k < nmeta; k++) {
++		const u64 *pl;
++
++		e = hr_next(&c);
++		if (!e || e >= span) {
++			puts("hibresume: meta entry outside span -> normal boot\n");
++			return 0;
++		}
++		pl = (const u64 *)hr_pg(e);
++		for (int i = 0; i < 512 && pl[i] != ~0UL; i++) {
++			u64 pa = (pl[i] & ~ZERO_FLAG) << 12;
++
++			npfn++;
++			if (hr_overlaps(pa, HR_STAGING, HR_STAGING + span * P) ||
++			    hr_overlaps(pa, HR_SHIM_ADDR, HR_SHIM_ADDR + 0x400000UL))
++				nconf++;
++		}
++	}
++	for (u64 j = 0; j < image_pages; j++) {	/* データ entry も区間内か (連続割当が崩れていないか) */
++		e = hr_next(&c);
++		if (!e || e >= span) {
++			puts("hibresume: data entry outside span -> normal boot\n");
++			return 0;
++		}
++	}
++	if (nconf) {
++		printf("hibresume: %lu pages conflict with staging/shim -> normal boot\n", (ulong)nconf);
++		return 0;
++	}
++	/* トランポリン */
++	if (blk_dread(desc, info.start + HR_SHIM_LBA_OFF, HR_SHIM_SECT, (void *)HR_SHIM_ADDR) != HR_SHIM_SECT ||
++	    readl(HR_SHIM_ADDR + 8) != 0x4d535248 /* "HRSM" */ ||
++	    readl(HR_SHIM_ADDR + 12) > HR_SHIM_SECT * 512) {
++		puts("hibresume: trampoline invalid -> normal boot\n");
++		return 0;
++	}
++	pr = (struct hr_params *)HR_PARAM_ADDR;
++	pr->magic = HR_MAGIC; pr->staging = HR_STAGING; pr->loaded = span * P;
++	pr->verbose = 1; pr->uboot_lo = 0; pr->uboot_hi = 0;
++	flush_dcache_range(HR_PARAM_ADDR, HR_PARAM_ADDR + 64);
++	flush_dcache_range(HR_SHIM_ADDR, HR_SHIM_ADDR + HR_SHIM_SECT * 512);
++	printf("hibresume: %lu pfns (%lu data), map0=%lu, trampoline@%lx, total %lu ms\n",
++	       (ulong)npfn, (ulong)image_pages, (ulong)image, HR_SHIM_ADDR, get_timer(t0));
++	*entry = HR_SHIM_ADDR;
++	*arg = HR_PARAM_ADDR;
++	return 1;
++}

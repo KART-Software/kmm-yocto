@@ -5,9 +5,12 @@
 # root は両プラットフォームとも p5/p6。
 set -eu
 
-case "$(cat /proc/cmdline)" in
-    *root=*p6*) ACTIVE=B; ACTIVE_BOOT=2; ACTIVE_ROOT=6; INACTIVE=A; INACTIVE_BOOT=1; INACTIVE_ROOT=5 ;;
-    *root=*p5*) ACTIVE=A; ACTIVE_BOOT=1; ACTIVE_ROOT=5; INACTIVE=B; INACTIVE_BOOT=2; INACTIVE_ROOT=6 ;;
+# root= の「単語」だけを見る。緩い glob (*root=*p6*) だと resume=/dev/mmcblk2p6 のような
+# 後続引数の p6 に引っかかり、slot A を B と誤判定する (hibernation 実験で実測)。
+rootpart=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^root=\/dev\/[a-z0-9]*p\([56]\)$/\1/p' | head -n 1)
+case "$rootpart" in
+    6) ACTIVE=B; ACTIVE_BOOT=2; ACTIVE_ROOT=6; INACTIVE=A; INACTIVE_BOOT=1; INACTIVE_ROOT=5 ;;
+    5) ACTIVE=A; ACTIVE_BOOT=1; ACTIVE_ROOT=5; INACTIVE=B; INACTIVE_BOOT=2; INACTIVE_ROOT=6 ;;
     *) echo "ERROR: cmdline root= is not an A/B slot (p5/p6)" >&2; exit 1 ;;
 esac
 

@@ -1,0 +1,209 @@
+From: kmm-yocto <kmm-yocto@local>
+Subject: [PATCH] imx8mp-debix: hibresume — decide before the FIT load, skip the kernel loadable
+
+Read and validate the hibernation image in spl_start_uboot() (before the
+FIT load); when valid, skip the kernel loadable (35MB) via a new weak hook
+board_spl_fit_skip_loadable() and retarget the BL33 shim without an FDT.
+Also read the image span from map0 instead of the partition start.
+Applies on top of 0008-imx8mp-debix-spl-hibresume.
+---
+--- a/common/spl/spl_fit.c
++++ b/common/spl/spl_fit.c
+@@ -397,6 +397,15 @@
+ 	return 0;	/* Do not skip */
+ }
+ 
++/*
++ * Board hook: skip loading a "loadables" entry (e.g. the kernel when the SPL
++ * is going to resume a hibernation image instead of booting the kernel).
++ */
++__weak bool board_spl_fit_skip_loadable(const void *fit, int node)
++{
++	return false;
++}
++
+ static int spl_fit_append_fdt(struct spl_image_info *spl_image,
+ 			      struct spl_load_info *info, ulong offset,
+ 			      const struct spl_fit_info *ctx)
+@@ -851,6 +860,8 @@
+ 		 */
+ 		if (firmware_node == node)
+ 			continue;
++		if (board_spl_fit_skip_loadable(ctx.fit, node))
++			continue;
+ 
+ 		image_info.load_addr = 0;
+ 		ret = load_simple_fit(info, offset, &ctx, node, &image_info);
+--- a/board/freescale/imx8mp_evk/spl.c
++++ b/board/freescale/imx8mp_evk/spl.c
+@@ -207,7 +207,9 @@
+ #define FALCON_SHIM_ADDR	0x40200000UL	/* ATF PLAT_NS_IMAGE_OFFSET */
+ #define FALCON_KERNEL_ADDR	0x40400000UL	/* falcon.its の load/entry と一致必須 */
+ 
+-int spl_hibresume_try(ulong *entry, ulong *arg);
++void spl_hibresume_prepare(void);
++int spl_hibresume_pending(void);
++void spl_hibresume_target(ulong *entry, ulong *arg);
+ 
+ /*
+  * FIT メタデータの置き場を固定する。weak 実装は malloc → 失敗時
+@@ -252,6 +254,12 @@
+ 	if (env_save())
+ 		puts("Falcon: WARN deadman env_save failed\n");
+ 
++	/*
++	 * SPL 直接復帰: resume 領域の hibernation 像をここ (FIT ロード前) で読み・検証する。
++	 * 像が有効なら falcon.itb の kernel loadable は読まない (board_spl_fit_skip_loadable)。
++	 */
++	spl_hibresume_prepare();
++
+ 	return 0;	/* falcon */
+ }
+ 
+@@ -280,7 +288,18 @@
+ 	 * u-boot proper (u-boot.itb、os="u-boot") は素通しする。falcon.itb の
+ 	 * atf ノードは os 無し (8MM 実測で os=255)。
+ 	 */
+-	if (spl_image->os == IH_OS_U_BOOT || !fdt)
++	if (spl_image->os == IH_OS_U_BOOT)
++		return;
++	if (spl_hibresume_pending()) {
++		ulong entry, arg;
++
++		/* 復帰: kernel/fdt は未ロード。シムをトランポリンへ (x0 = パラメータブロック) */
++		spl_hibresume_target(&entry, &arg);
++		emit_bl33_shim(FALCON_SHIM_ADDR, arg, entry);
++		printf("Falcon: hibresume shim@%lx x0=%lx entry@%lx\n", FALCON_SHIM_ADDR, arg, entry);
++		return;
++	}
++	if (!fdt)
+ 		return;
+ 
+ 	/* /memory を実 DRAM 構成で更新 (bootargs は DTB に焼き込み済み) */
+@@ -288,13 +307,7 @@
+ 	flush_dcache_range((ulong)fdt,
+ 			   (ulong)fdt + fdt_totalsize(fdt) + 64);
+ 
+-	{
+-		ulong entry = FALCON_KERNEL_ADDR, arg = (ulong)fdt;
+-
+-		/* SPL 直接復帰: resume 領域に hibernation 像があれば飛び先をトランポリンへ (spl_hibresume.c) */
+-		spl_hibresume_try(&entry, &arg);
+-		emit_bl33_shim(FALCON_SHIM_ADDR, arg, entry);
+-		printf("Falcon: shim@%lx x0=%lx entry@%lx\n", FALCON_SHIM_ADDR, arg, entry);
+-	}
++	emit_bl33_shim(FALCON_SHIM_ADDR, (ulong)fdt, FALCON_KERNEL_ADDR);
++	printf("Falcon: shim@%lx fdt@%p kernel@%lx\n", FALCON_SHIM_ADDR, fdt, FALCON_KERNEL_ADDR);
+ }
+ #endif /* CONFIG_SPL_OS_BOOT */
+--- a/board/freescale/imx8mp_evk/spl_hibresume.c
++++ b/board/freescale/imx8mp_evk/spl_hibresume.c
+@@ -17,6 +17,7 @@
+ #include <mmc.h>
+ #include <part.h>
+ #include <spl.h>
++#include <image.h>
+ 
+ #define HR_PART		6		/* resume=/dev/mmcblk2p6 */
+ #define HR_SHIM_LBA_OFF	0x200000UL	/* パーティション先頭 +1GB にトランポリン */
+@@ -33,13 +34,13 @@
+ 
+ static u64 hr_pg(u64 n) { return HR_STAGING + n * P; }
+ 
+-struct hr_cur { u64 *mp; int i; u64 lim; };
++struct hr_cur { u64 *mp; int i; u64 lo, lim; };
+ static u64 hr_next(struct hr_cur *c)
+ {
+ 	if (c->i == 511) {
+ 		u64 nx = c->mp[511];
+ 
+-		if (!nx || nx >= c->lim)
++		if (nx < c->lo || nx >= c->lim)
+ 			return 0;
+ 		c->mp = (u64 *)hr_pg(nx);
+ 		c->i = 0;
+@@ -49,7 +50,7 @@
+ 
+ static int hr_overlaps(u64 pa, u64 lo, u64 hi) { return pa + P > lo && pa < hi; }
+ 
+-int spl_hibresume_try(ulong *entry, ulong *arg)
++static int hr_prepare(ulong *entry, ulong *arg)
+ {
+ 	struct disk_partition info;
+ 	struct blk_desc *desc;
+@@ -97,21 +98,23 @@
+ 		printf("hibresume: image too large (%lu pages) -> normal boot\n", (ulong)pages);
+ 		return 0;
+ 	}
++	/* page0 (ヘッダ) は読了済み。像本体は map0 から: 先頭〜map0 のスワップ域は読まない */
+ 	t0 = get_timer(0);
+-	if (blk_dread(desc, info.start, span * 8, (void *)HR_STAGING) != span * 8) {
++	if (blk_dread(desc, info.start + image * 8, (span - image) * 8,
++		      (void *)hr_pg(image)) != (span - image) * 8) {
+ 		puts("hibresume: image read failed -> normal boot\n");
+ 		return 0;
+ 	}
+-	printf("hibresume: read %lu MB in %lu ms\n", (ulong)(span * P >> 20), get_timer(t0));
++	printf("hibresume: read %lu MB in %lu ms\n", (ulong)((span - image) * P >> 20), get_timer(t0));
+ 	/* map 連鎖を辿り、meta (PFN リスト) の全 entry が区間内か + PFN が staging/シム領域と衝突しないか */
+-	c.mp = (u64 *)hr_pg(image); c.i = 0; c.lim = span;
++	c.mp = (u64 *)hr_pg(image); c.i = 0; c.lo = image; c.lim = span;
+ 	if (hr_next(&c) != e_info)
+ 		return 0;
+ 	for (u64 k = 0; k < nmeta; k++) {
+ 		const u64 *pl;
+ 
+ 		e = hr_next(&c);
+-		if (!e || e >= span) {
++		if (e < image || e >= span) {
+ 			puts("hibresume: meta entry outside span -> normal boot\n");
+ 			return 0;
+ 		}
+@@ -127,7 +130,7 @@
+ 	}
+ 	for (u64 j = 0; j < image_pages; j++) {	/* データ entry も区間内か (連続割当が崩れていないか) */
+ 		e = hr_next(&c);
+-		if (!e || e >= span) {
++		if (e < image || e >= span) {
+ 			puts("hibresume: data entry outside span -> normal boot\n");
+ 			return 0;
+ 		}
+@@ -154,3 +157,38 @@
+ 	*arg = HR_PARAM_ADDR;
+ 	return 1;
+ }
++
++/* ---- SPL 起動フローとの接続 ---- */
++static int hr_pending;
++static ulong hr_entry, hr_arg;
++
++/* spl_start_uboot() (falcon 決定直後、FIT ロード前) から呼ぶ */
++void spl_hibresume_prepare(void)
++{
++	hr_pending = hr_prepare(&hr_entry, &hr_arg);
++}
++
++int spl_hibresume_pending(void)
++{
++	return hr_pending;
++}
++
++void spl_hibresume_target(ulong *entry, ulong *arg)
++{
++	*entry = hr_entry;
++	*arg = hr_arg;
++}
++
++/* 復帰時は falcon.itb の kernel loadable (35MB) を読まない (common/spl/spl_fit.c のフック) */
++bool board_spl_fit_skip_loadable(const void *fit, int node)
++{
++	uint8_t type;
++
++	if (!hr_pending || fit_image_get_type(fit, node, &type))
++		return false;
++	if (type == IH_TYPE_KERNEL) {
++		puts("hibresume: kernel loadable skipped\n");
++		return true;
++	}
++	return false;
++}

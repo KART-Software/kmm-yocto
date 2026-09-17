@@ -47,6 +47,7 @@ SRC_URI:append:imx8mp-debix = " \
     file://can-builtin.cfg \
     file://slim-imx8mp.cfg \
     file://boottune-imx8mp.cfg \
+    file://hibernation-imx8mp.cfg \
 "
 
 do_configure:prepend:imx8mp-debix() {

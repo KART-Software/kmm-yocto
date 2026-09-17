@@ -1,0 +1,20 @@
+# 実験 (dev/hibernation): hibernation (snapshot boot) — 像から Linux が最速で復帰するかの検証。
+#   kas-container build --target core-image-minimal \
+#     kas/imx8mp-dev.yml:kas/imx-emmc-ab.yml:kas/imx8mp-falcon.yml:kas/imx8mp-hibernation.yml
+# カーネル側の CONFIG_HIBERNATION 等は linux-fslc-imx bbappend の hibernation-imx8mp.cfg
+# (slim の "not set" より後ろに置く必要があるため bbappend 側で追加)。
+# resume 領域は p6 (旧 slot B rootfs を mkswap)。GUI/CAN/M7/A/B は対象外。
+# SPL 直接復帰 (u-boot パッチ 0008/0009 + tools/hibresume のトランポリン) の説明は tools/hibresume/README.md。
+header:
+  version: 14
+local_conf_header:
+  hibernation: |
+    # resumewait: eMMC の非同期 probe と resume= の late_initcall の競合回避
+    # no_console_suspend: 復帰過程のシリアルログを残す / nokaslr: 変数を減らす
+    UBOOT_EXTLINUX_KERNEL_ARGS:append = " resume=/dev/mmcblk2p6 resumewait no_console_suspend nokaslr"
+    # minimal 像に最低限: sshd/scp (投入・操作), ab-tools (ab-status/ab-commit + fw_setenv で falcon 再アーム)
+    IMAGE_INSTALL:append = " openssh-sshd openssh-scp ab-tools kernel-module-fec"
+    # 段3: 非 splash の imx-boot を boot パーティションに同梱 → 板上で uboot-update
+    IMAGE_BOOT_FILES:append = " imx-boot"
+    # SPL 直接復帰 (snapshot boot): resume 領域の像を SPL が読み、EL2 トランポリン経由で cpu_resume へ
+    SRC_URI:append:pn-u-boot-imx = " file://0008-imx8mp-debix-spl-hibresume.patch file://0009-imx8mp-debix-spl-hibresume-early.patch"
