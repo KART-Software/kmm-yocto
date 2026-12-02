@@ -66,6 +66,7 @@ IMAGE_INSTALL:append:imx-generic-bsp = " \
     kernel-modules \
     ab-tools \
     ab-web \
+    lte-tools \
     libubootenv-bin \
     udev-slim \
 "
