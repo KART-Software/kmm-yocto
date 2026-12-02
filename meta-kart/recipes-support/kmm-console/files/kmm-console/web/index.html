@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KMM Console</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="left"><h1 id="host">device</h1>
+    <nav><a href="./" class="on">LTE</a></nav></div>
+  <span id="conn" class="conn">Connecting…</span>
+</header>
+<main>
+ <div class="stack">
+  <section class="col">
+    <h2>Current state</h2>
+    <p id="state" class="state">Loading…</p>
+    <table class="grid"><tbody id="rows"></tbody></table>
+
+    <h2 class="sub">Current settings <small>(stored in the dongle)</small></h2>
+    <table class="grid"><tbody id="cur"></tbody></table>
+  </section>
+ </div>
+
+ <div class="stack">
+  <section class="col">
+    <h2>Change the APN</h2>
+    <p class="steps">入力欄の値をドングルに書いて、モジュールを再起動する (<code>lte set</code>。中身は <code>AT+CGDCONT</code> / <code>AT+CGAUTH</code> / <code>AT+CRESET</code>)。設定はドングルに残る (ボードや SIM ではない)。再起動から数秒で Registration が Registered になり、Data address が付けば OK。Denied になったら APN か認証が違う</p>
+    <div class="presets"><span>Fill in:</span><button id="p-soracom">SORACOM</button><button id="p-povo">povo</button></div>
+    <p class="note" style="font-size:.85rem">ボタンは入力欄に値を入れるだけ。書き込むのは Apply を押したとき。開いたときは、今ドングルに入っている値が入っている</p>
+    <div class="form">
+      <label for="apn">APN</label><input id="apn" autocomplete="off" spellcheck="false">
+      <label for="ip">IP type</label><select id="ip"><option>IPv4v6</option><option>IPv4</option><option>IPv6</option></select>
+      <label for="auth">Authentication</label><select id="auth"><option>None</option><option>PAP</option><option>CHAP</option></select>
+      <label for="user">User</label><input id="user" autocomplete="off" spellcheck="false">
+      <label for="pass">Password</label><input id="pass" autocomplete="off" spellcheck="false">
+    </div>
+    <p id="form-warn" class="warn" hidden></p>
+    <div class="actions"><button class="primary" id="apply" disabled>Apply and restart the modem</button></div>
+    <pre id="log" class="log" hidden></pre>
+  </section>
+
+  <details class="col">
+    <summary>AT responses</summary>
+    <pre id="raw" class="raw"></pre>
+  </details>
+ </div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
