@@ -3,7 +3,7 @@
 #
 #   ab status                                    3 つの対象の状態をまとめて表示
 #   ab linux status
-#   ab linux try ...                             PC の scripts/ab.sh から使う (rootfs を流し込むため)
+#   ab linux try ...                             PC の scripts/ab.sh と機体の画面 (ab-web) から使う
 #   ab linux commit [--force]                    試している面を確定する (健全性の確認つき)
 #   ab linux rollback [--no-reboot]              反対の面を試行として起動する (確かめて commit)
 #   ab mcore status
@@ -335,6 +335,23 @@ linux_try_root() {
 	note "rootfs -> $dev (sha256 照合済み)"
 }
 
+# 書いた rootfs に、書き込み先の面のラベル (roota/rootb) と新しい UUID を付ける。PC の scripts/ab.sh は
+# 書く前に PC で付けるので使わない。画面 (ab-web) から更新するときは、イメージがどちらの面に入るか
+# 作る時点で決まらないので、書いて照合した後に機体で付ける。ラベルと UUID は起動には使っていない
+# (root= は面の番号) ので、tune2fs が無いイメージでは付け直さずに進む
+linux_try_relabel() {
+	tgt=$(try_target); [ -n "$tgt" ] || die "ab linux try begin が済んでいない"
+	lock
+	dev=${BASE_DEV}p$(rootpart "$tgt")
+	if ! command -v tune2fs > /dev/null 2>&1; then
+		note "tune2fs が無いので、rootfs のラベルと UUID は付け直さない (${dev})"
+		return 0
+	fi
+	tune2fs -L "root$tgt" "$dev" > /dev/null || die "rootfs にラベルを付けられない (${dev})"
+	tune2fs -U random "$dev" > /dev/null 2>&1 || note "rootfs の UUID は付け直せなかった (${dev})"
+	note "rootfs のラベル root$tgt (${dev})"
+}
+
 # boot のイメージ (FAT) を BOOT の面へファイル単位でコピーする (BOOTA/BOOTB のラベルを残す)
 linux_try_boot() {
 	img=${1:-}; key=${2:-}
@@ -374,9 +391,10 @@ linux_try() {
 	case "${1:-}" in
 		begin) linux_try_begin ;;
 		root) shift; linux_try_root "$@" ;;
+		relabel) linux_try_relabel ;;
 		boot) shift; linux_try_boot "$@" ;;
 		arm) linux_try_arm ;;
-		*) die "Linux のイメージは 1.5GB あり機体に置けないので、PC から scripts/ab.sh --host <機体> linux try <イメージ> を使う" ;;
+		*) die "Linux のイメージは 1.5GB あり機体に置けないので、PC から scripts/ab.sh --host <機体> linux try <イメージ> を使うか、機体の画面 (ab-web) から更新のファイルを入れる" ;;
 	esac
 }
 
