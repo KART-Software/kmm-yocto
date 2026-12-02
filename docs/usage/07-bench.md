@@ -10,7 +10,8 @@
 | ブートモード | DIP(001 = USB 書き込み、010 = eMMC、011 = SD)を USB リレーで切り替える。`python3 .claude/skills/debix-boot-switch/bootsel.py emmc` / `uuu` / `sd` / `status`。**DIP は電源投入時にしか読まれない**ので、切り替えたら電源を入れ直す。リレーが無ければ基板の DIP を手で |
 | シリアル | FTDI FT230X(`/dev/serial/by-id/usb-FTDI_FT230X_*`)、115200 8N1。A53 のコンソール(ttymxc1)で、root に自動ログインする。使うには `dialout` グループが要る |
 | 表示の確認 | Web カメラで AprilTag のパターンを撮って判定する(`tools/lcd-validation/`、`lcd-validation` スキル)。輝度や目視では判定しない |
-| USB 書き込み | Type-A の DWN_USB1(OTG ができる口)を A-A ケーブルで PC へ。普段 LTE ドングルを挿している口と同じ |
+| USB 書き込み | Type-A の DWN_USB1(OTG ができる口)を A-A ケーブルで PC へ |
+| LTE ドングル | Type-A の上段に挿す |
 | CAN の模擬 | kart-machine-manager の `can-mock-py` が CANable2 から擬似のマシン CAN を流す(1Mbps) |
 
 - シリアルで `systemctl` を使うと、ページャで止まることがある。先に `export SYSTEMD_PAGER=`
