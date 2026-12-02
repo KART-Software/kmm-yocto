@@ -1,0 +1,21 @@
+[Unit]
+Description=Listen for the A/B web UI (ab-web) on Tailscale only
+# 待ち受けるのは tailscale0 の 80 番だけ (LAN と LTE からは届かない)。BindToDevice= で
+# tailscale0 の装置ユニットに BindsTo/After が付くので、tailscale0 が消えれば止まる。
+# 下の WantedBy で、tailscale0 が現れるたびに始まる。誰が開けるかは Tailscale の ACL で絞る。
+# 起動の速さに関わらないよう、画面が出てから (kmm が READY を出してから) 待ち受ける。
+# tailscale0 は tailscaled が network-online の後に作るので普段から画面より後だが (DEBIX の実機で
+# 画面の約 7 秒後)、順番を After= で決めておく。After=kmm.service に既定の依存
+# (Before=sockets.target) が重なると、sockets.target → basic.target が kmm を待つ循環になるので
+# 既定の依存は切る
+DefaultDependencies=no
+After=kmm.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Socket]
+ListenStream=80
+BindToDevice=tailscale0
+
+[Install]
+WantedBy=sys-subsystem-net-devices-tailscale0.device

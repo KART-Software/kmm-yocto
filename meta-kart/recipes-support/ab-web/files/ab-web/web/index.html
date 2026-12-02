@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Update</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Update <span id="host">device</span></h1>
+  <span id="conn" class="conn">Connecting…</span>
+</header>
+<main>
+ <div class="stack">
+  <section class="col">
+    <h2>Current state</h2>
+    <p id="state-text" class="state">Loading…</p>
+    <table id="targets" class="grid"></table>
+    <dl id="facts" class="facts"></dl>
+    <div id="actions" class="actions"></div>
+    <pre id="action-log" class="log" hidden></pre>
+  </section>
+
+  <section class="col">
+    <h2>Install a new version</h2>
+
+    <h3>Linux <small>update file (<code>.ota</code>, made by <code>scripts/ota-pack.sh</code>)</small></h3>
+    <ol class="steps">
+      <li>動いていない側の面に書き込む (BOOT と root。<code>ab linux try begin / root / boot</code>)。動いている面はそのまま</li>
+      <li>再起動して、書いた面を試行する (<code>ab linux try arm</code>)。試行も falcon 経路で起動する</li>
+      <li>確かめて確定する (<code>ab linux commit</code>)。確定しないまま再起動すると、SPL が確定面に戻す</li>
+    </ol>
+    <p id="update-off" class="note" hidden></p>
+    <div id="update">
+      <input type="file" id="file" accept=".ota">
+      <dl id="file-info" class="facts"></dl>
+      <p id="file-warn" class="warn" hidden></p>
+      <div class="actions">
+        <button id="btn-write" class="primary" disabled>Write</button>
+        <button id="btn-check" disabled>Check only (no write)</button>
+      </div>
+      <div id="progress" hidden>
+        <div class="bar"><div id="bar-fill"></div></div>
+        <p id="phase"></p>
+      </div>
+      <pre id="update-log" class="log" hidden></pre>
+    </div>
+
+    <h3>M core <small>firmware (<code>m7-fw.img</code>)</small></h3>
+    <p class="steps">確定していない側の面に書く (<code>ab mcore update</code>)。次の起動で 1 回だけ試し、キープアライブが届き続ければ自動で確定、届かなければ確定面に戻る</p>
+    <div class="actions">
+      <input type="file" id="f-mcore" accept=".img">
+      <button id="btn-mcore" class="primary" disabled>Write</button>
+    </div>
+
+    <h3>SPL <small><code>imx-boot</code> (flash.bin)</small></h3>
+    <p class="steps">今の A コピーを B に退避してから、新しい版を A に書く (<code>ab spl update</code>)。次の起動から使われる。動かなければ <code>ab spl rollback</code> で B を A に書き戻す。書く前に、IVT・この機体の device tree・A/B 対応の SPL かを確かめる</p>
+    <div class="actions">
+      <input type="file" id="f-spl">
+      <button id="btn-spl" class="primary" disabled>Write</button>
+    </div>
+    <pre id="file-log" class="log" hidden></pre>
+
+  </section>
+ </div>
+
+ <div class="stack">
+  <section class="col">
+    <h2>Linux</h2>
+    <table id="d-linux" class="grid mono"></table>
+    <h2 class="sub">M core</h2>
+    <table id="d-mcore" class="grid mono"></table>
+    <h2 class="sub">SPL</h2>
+    <table id="d-spl" class="grid mono"></table>
+    <h2 class="sub">/etc/buildinfo</h2>
+    <table id="d-build" class="grid mono"></table>
+  </section>
+
+  <details class="col">
+    <summary>ab status</summary>
+    <pre id="d-raw" class="raw"></pre>
+  </details>
+ </div>
+</main>
+<div id="overlay" hidden><div class="box"><p id="overlay-text"></p></div></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+[Unit]
+Description=A/B web UI (ab-web)
+# ab-web.socket に接続が来たときだけ起動し、10 分使われなければ自分で終わる
+Requires=ab-web.socket
+After=ab-web.socket
+
+[Service]
+ExecStart=/usr/bin/ab-web -idle 10m
