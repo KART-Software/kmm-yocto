@@ -4,6 +4,8 @@ CAN bus, GPIO, Tailscale, and NVMe boot support."
 LICENSE = "PolyForm-Noncommercial-1.0.0"
 
 inherit core-image
+# /etc/buildinfo にレイヤーのブランチとコミットを残す (機体の画面 kmm-console と scripts/ota-pack.sh が版として読む)
+inherit image-buildinfo
 
 # ---------------------------------------------------------------------------
 # Common packages (all machines)
@@ -64,6 +66,7 @@ IMAGE_INSTALL:append:imx-generic-bsp = " \
     kernel-modules \
     ab-tools \
     lte-tools \
+    kmm-console \
     libubootenv-bin \
     udev-slim \
 "

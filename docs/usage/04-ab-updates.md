@@ -5,6 +5,8 @@ Linux、M コアのファーム、SPL はそれぞれ独立した A/B を持つ�
 操作は、先にファイルを機体へ送ってから機体の `ab` を呼ぶ。設計は
 [04-falcon.md](../imx8mp-debix-bringup/04-falcon.md)「A/B とスロット選択」。
 
+同じ更新は、ブラウザの画面からもできる([09-console.md](09-console.md))。
+
 ```bash
 H=192.168.0.7
 D=build/tmp/deploy/images/imx8mp-debix

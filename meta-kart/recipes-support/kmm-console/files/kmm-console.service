@@ -1,0 +1,8 @@
+[Unit]
+Description=Browser console (kmm-console)
+# kmm-console.socket に接続が来たときだけ起動し、10 分使われなければ自分で終わる
+Requires=kmm-console.socket
+After=kmm-console.socket
+
+[Service]
+ExecStart=/usr/bin/kmm-console -idle 10m

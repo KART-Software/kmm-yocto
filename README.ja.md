@@ -95,6 +95,7 @@ NXP i.MX8M 系 SBC 向けの組み込み Linux イメージを Yocto (scarthgap)
 | M コアのファームを試す・入れる | [06-mcore-firmware.md](docs/usage/06-mcore-firmware.md) |
 | ベンチ操作(電源・ブートモード・シリアル・カメラ) | [07-bench.md](docs/usage/07-bench.md) |
 | 起動しない・おかしいとき | [08-recovery.md](docs/usage/08-recovery.md) |
+| ブラウザの画面で更新する、LTE のドングルを設定する | [09-console.md](docs/usage/09-console.md) |
 
 DEBIX の製品構成をビルドし、動いている機体を更新する流れはこうなる(キャッシュの場所を先に
 export しないと bitbake がキャッシュに書けない):
@@ -211,11 +212,13 @@ kmm-yocto/
 │   ├── recipes-graphics/weston/  # kiosk 設定 (weston 13)
 │   ├── recipes-connectivity/tailscale/
 │   ├── recipes-support/ab-tools/ # ab コマンド(Linux・M コア・SPL の A/B)、fw_env.config
+│   ├── recipes-support/lte-tools/    # lte コマンド(USB の LTE ドングルの状態と APN)
+│   ├── recipes-support/kmm-console/  # Tailscale で開くブラウザの画面(A/B の更新、LTE)
 │   └── wic/                      # imx8mp-emmc-ab.wks, imx8mm-emmc-ab.wks, rpi5*.wks
 ├── m4/                           # M4 ベアメタル雛形・診断 ELF (clk-test 等)
 ├── learning/                     # M コア/ブート低レベル知識の教材
 ├── docs/                         # 使い方の手順書と bring-up 記録 (下記)
-└── scripts/                      # build・flash・A/B(ab.sh)ヘルパー
+└── scripts/                      # build・flash・A/B(ab.sh)・更新のファイル(ota-pack.sh)ヘルパー
 ```
 
 ---
