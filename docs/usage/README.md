@@ -14,8 +14,9 @@
 | 6 | [06-mcore-firmware.md](06-mcore-firmware.md) | M コア(M7 / M4)のファームを試す、入れる |
 | 7 | [07-bench.md](07-bench.md) | 電源・ブートモード・シリアル・カメラなどベンチの操作 |
 | 8 | [08-recovery.md](08-recovery.md) | 起動しない・おかしいときの戻し方 |
+| 9 | [09-console.md](09-console.md) | ブラウザの画面(kmm-console)で更新する、LTE のドングルを設定する |
 
-新しい機体の流れ: 1 → 2 → 3。以後の更新は 4〜6。
+新しい機体の流れ: 1 → 2 → 3。以後の更新は 4〜6(ブラウザからなら 9)。
 
 対象は DEBIX Infinity(i.MX8MP、最新)と XPI-iMX8MM。違いがある所は機種ごとに書く。
 コマンドの `<機体>` は機体の IP アドレスか Tailscale の名前(root で入る)。

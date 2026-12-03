@@ -101,6 +101,7 @@ in the order you need them:
 | M-core firmware: try and install | [06-mcore-firmware.md](docs/usage/06-mcore-firmware.md) |
 | Bench: power, boot mode, serial, camera | [07-bench.md](docs/usage/07-bench.md) |
 | When a device does not boot | [08-recovery.md](docs/usage/08-recovery.md) |
+| Updating from the browser console, setting up the LTE dongle | [09-console.md](docs/usage/09-console.md) |
 
 Building the DEBIX product composition and updating a running device looks like this
 (export the cache variables first, or bitbake cannot write its caches):
@@ -236,11 +237,13 @@ kmm-yocto/
 │   ├── recipes-graphics/weston/  # kiosk config (weston 13)
 │   ├── recipes-connectivity/tailscale/
 │   ├── recipes-support/ab-tools/ # the ab command (Linux / M-core / SPL A/B), fw_env.config
+│   ├── recipes-support/lte-tools/    # the lte command (USB LTE dongle: state, APN)
+│   ├── recipes-support/kmm-console/  # browser console on Tailscale (A/B updates, LTE)
 │   └── wic/                      # imx8mp-emmc-ab.wks, imx8mm-emmc-ab.wks, rpi5*.wks
 ├── m4/                           # M4 bare-metal skeletons and diagnostic ELFs (clk-test, etc.)
 ├── learning/                     # teaching material for M-core / low-level boot
 ├── docs/                         # usage guides and bring-up logs (below)
-└── scripts/                      # build / flash / A/B (ab.sh) helpers
+└── scripts/                      # build / flash / A/B (ab.sh) / update file (ota-pack.sh) helpers
 ```
 
 ---
