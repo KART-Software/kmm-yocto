@@ -80,7 +80,8 @@ FILES:${PN}:imx-generic-bsp = " \
 "
 # i.MX 版は U-Boot env を fw_printenv/fw_setenv、SPL の判定に devmem/strings、
 # M コアのファーム検証に gzip/hexdump を使う (いずれも busybox か libubootenv-bin)
-RDEPENDS:${PN}:append:imx-generic-bsp = " libubootenv-bin"
+# tune2fs: ab linux try root が、書いた rootfs に面のラベルと新しい UUID を付ける
+RDEPENDS:${PN}:append:imx-generic-bsp = " libubootenv-bin e2fsprogs-tune2fs"
 # スクリプトの中身がマシンごとに異なるため
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 COMPATIBLE_MACHINE = "(raspberrypi5|imx-generic-bsp)"

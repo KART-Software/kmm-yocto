@@ -3,7 +3,7 @@
 #
 #   ab status                                    3 つの対象の状態をまとめて表示
 #   ab linux status
-#   ab linux try ...                             PC の scripts/ab.sh から使う (rootfs を流し込むため)
+#   ab linux try ...                             PC の scripts/ab.sh と機体の画面 (kmm-console) から使う
 #   ab linux commit [--force]                    試している面を確定する (健全性の確認つき)
 #   ab linux rollback [--no-reboot]              反対の面を試行として起動する (確かめて commit)
 #   ab mcore status
@@ -333,6 +333,16 @@ linux_try_root() {
 	fi
 	[ "$got" = "$sum" ] || die "rootfs の読み戻しが一致しない (${dev})"
 	note "rootfs -> $dev (sha256 照合済み)"
+	# 書き込み先の面のラベル (roota/rootb) と新しい UUID を付ける。付けると中身が変わるので照合のあと。
+	# 画面 (kmm-console) に入れる更新のファイルは、どちらの面に入るか作る時点で決まらないので、機体で付ける。
+	# ラベルと UUID は起動には使っていない (root= は面の番号) ので、tune2fs が無ければ付け直さずに進む
+	if command -v tune2fs > /dev/null 2>&1; then
+		tune2fs -L "root$tgt" "$dev" > /dev/null || die "rootfs にラベルを付けられない (${dev})"
+		tune2fs -U random "$dev" > /dev/null 2>&1 || note "rootfs の UUID は付け直せなかった (${dev})"
+		note "rootfs のラベル root$tgt (${dev})"
+	else
+		note "tune2fs が無いので、rootfs のラベルと UUID は付け直さない (${dev})"
+	fi
 }
 
 # boot のイメージ (FAT) を BOOT の面へファイル単位でコピーする (BOOTA/BOOTB のラベルを残す)
@@ -376,7 +386,7 @@ linux_try() {
 		root) shift; linux_try_root "$@" ;;
 		boot) shift; linux_try_boot "$@" ;;
 		arm) linux_try_arm ;;
-		*) die "Linux のイメージは 1.5GB あり機体に置けないので、PC から scripts/ab.sh --host <機体> linux try <イメージ> を使う" ;;
+		*) die "Linux のイメージは 1.5GB あり機体に置けないので、PC から scripts/ab.sh --host <機体> linux try <イメージ> を使うか、機体の画面 (kmm-console) から更新のファイルを入れる" ;;
 	esac
 }
 
