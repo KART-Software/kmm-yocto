@@ -15,6 +15,8 @@
  * - flexcan1 (J2 Pin31/33) は M7 の can-gw が FlexCAN として直接駆動するので
  *   Linux 側は disabled。Linux には rpmsg-can が can0 を見せる (flexcan2 は udev
  *   ルールで can1 に固定、rpmsg-can/files/70-can-names.rules)
+ * - uart3 は disabled。EVK の DT が ECSPI1 のパッドに出しているのを外し、M7 の ADC
+ *   (ADS8688 @ ECSPI1) にパッドを譲る
  *
  * 調査: docs/imx8mp-debix-bringup/01-m7.md
  */
@@ -71,5 +73,17 @@
 
 /* M7 の can-gw が FlexCAN1 を直接駆動する (pinmux/パッド設定は M7 側 overlay と同一) */
 &flexcan1 {
+	status = "disabled";
+};
+
+/*
+ * ECSPI1 のパッド (J2 Pin14/16/18/20) は M7 の main-app が ADS8688 (ADC) に使う。
+ * 元の EVK の DT は UART3 (EVK の Bluetooth 用) をこの 4 パッドに RTS/CTS 付きで出して
+ * いて、falcon 経路では M7 が先に SPI に設定したパッドを、後から起動した Linux が
+ * UART3 に設定し直してしまい、ADC が 0 しか読めない (2026-12-12 実測。remoteproc で
+ * M7 を後から起動していた頃は M7 の設定が勝っていて表に出なかった)。
+ * DEBIX では UART3 を使っていないので無効にして、パッドを M7 に譲る。
+ */
+&uart3 {
 	status = "disabled";
 };
