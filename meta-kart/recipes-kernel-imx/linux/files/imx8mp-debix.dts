@@ -21,6 +21,7 @@
  *    imx8mp-debix-lvds.dtsi / imx8mp-debix-hdmi.dtsi)。
  *  - uart4: EVK 既定の disabled のまま = M7 コンソール予約 (01-m7.md)。
  *  - WiFi (88W8987 / usdhc1): 不使用 → EVK 既定の disabled のまま。
+ *  - イーサネット: 使う口は eqos だけ。fec の口は無効 (下の「イーサネット」)。
  */
 
 #include "imx8mp-evk.dts"
@@ -108,17 +109,22 @@
  */
 #include "imx8mp-debix-display.dtsi"
 
+/* ===== イーサネット =====
+ * 使う口は eqos (30bf0000、PHY は RTL8211F、MAC は OCOTP の 2 個目 = mac-address@96)。
+ * eqos の設定は EVK のまま。実機で 1Gbps のリンクと DHCP を確認済み (2026-12-25)。
+ * fec (30be0000) の口は、LTE のドングルを挿す USB の口とぶつかるので無効にする。
+ * eqos のドライバ (stmmac) はモジュール (boottune-imx8mp.cfg)。組み込みだと probe
+ * (PHY のリセット待ちを含む) が PID1 の前に乗る。 */
+&fec {
+	status = "disabled";
+};
+
 /* ===== EVK 遺産の死にノード掃除 (2026-09-03、起動時間: udev/probe 削減) =====
  * DEBIX で消費者がいない EVK 有効化ノードを落とす。効果は
- * ① probe 時間 (eqos 0.2s+PHY 等) ② coldplug の uevent 数 ③ dmesg ノイズ
+ * ① probe 時間 ② coldplug の uevent 数 ③ dmesg ノイズ
  * (ov5640/pca953x/csis の probe エラー消滅)。根拠: 実配線 (02-dts-delta.md)
  * と実機 dmesg。カーネル config 側は既に SND/V4L2 等を削っており、
  * これはその DT 側の対 (ノードだけ残っていた)。 */
-
-/* 第 2 イーサネット (eqos/eth1): 未配線 (実機で down/リンクなし) */
-&eqos {
-	status = "disabled";
-};
 
 /* オーディオ一式 (無音キオスク。コーデックも未実装) */
 &aud2htx {
