@@ -420,7 +420,10 @@ linux_checks() {
 	fi
 	n=$(systemctl --failed --no-legend --plain 2>/dev/null | wc -l)
 	check "失敗したユニットが無い" "$(ok test "$n" -eq 0)" "$n 個"
-	n=$(journalctl -b 2>/dev/null | grep -c -i 'ordering cycle' || true)
+	# systemd 自身 (SYSLOG_IDENTIFIER=systemd) の行だけを数える。journal 全体を数えると、
+	# Tailscale SSH が記録する「打ったコマンド」の文字にも当たって、循環が無いのに NG になる。
+	# 起動の早い段階 (journald より前) の PID1 の行も、kmsg から取り込まれて同じ識別子が付く。
+	n=$(journalctl -b -o cat SYSLOG_IDENTIFIER=systemd 2>/dev/null | grep -c -i 'ordering cycle' || true)
 	check "起動順の循環が無い" "$(ok test "${n:-0}" -eq 0)" "$n 行"
 	for u in weston kmm; do
 		check "$u が動いている" "$(ok systemctl is-active --quiet "$u")"
